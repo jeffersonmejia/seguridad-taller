@@ -8,6 +8,7 @@ import {
 
 const app = express();
 app.use(express.json());
+app.use(express.static('public'));
 
 const PORT = Number(process.env.PORT ?? 3000);
 const RP_NAME = process.env.RP_NAME ?? 'Taller WebAuthn';
