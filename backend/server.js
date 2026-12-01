@@ -43,6 +43,7 @@ app.post('/register/options', async (req, res) => {
     rpID: RP_ID,
     userID: new TextEncoder().encode(user.id),
     userName: username,
+    attestationType: 'none',
     excludeCredentials: user.credentials.map(({ id, transports }) => ({ id, transports })),
     authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
   });
@@ -56,26 +57,32 @@ app.post('/register/verify', async (req, res) => {
   const expectedChallenge = challenges.get(`register:${username}`);
   if (!user || !expectedChallenge) return res.status(400).json({ error: 'Registro no iniciado' });
 
+  challenges.delete(`register:${username}`);
+
   try {
     const result = await verifyRegistrationResponse({
       response: req.body.credential,
       expectedChallenge,
       expectedOrigin: ORIGIN,
       expectedRPID: RP_ID,
+      requireUserVerification: true,
     });
     if (!result.verified || !result.registrationInfo) {
       return res.status(400).json({ verified: false });
     }
 
     const { credential } = result.registrationInfo;
+    if (user.credentials.some(({ id }) => id === credential.id)) {
+      return res.status(409).json({ error: 'Esta credencial ya fue registrada' });
+    }
+
     user.credentials.push({
       id: credential.id,
       publicKey: credential.publicKey,
       counter: credential.counter,
       transports: req.body.credential.response?.transports ?? [],
     });
-    challenges.delete(`register:${username}`);
-    res.json({ verified: true });
+    res.json({ verified: true, message: 'Dispositivo registrado correctamente' });
   } catch (error) {
     res.status(400).json({ error: error.message });
   }
