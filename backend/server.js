@@ -1,4 +1,6 @@
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   generateAuthenticationOptions,
   generateRegistrationOptions,
@@ -8,7 +10,7 @@ import {
 
 const app = express();
 app.use(express.json());
-app.use(express.static('public'));
+app.use(express.static(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../frontend')));
 
 const PORT = Number(process.env.PORT ?? 3000);
 const RP_NAME = process.env.RP_NAME ?? 'Taller WebAuthn';
