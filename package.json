@@ -1,0 +1,12 @@
+{
+  "name": "seguridad-taller",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node backend/server.js"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "13.3.3",
+    "express": "5.2.1"
+  }
+}

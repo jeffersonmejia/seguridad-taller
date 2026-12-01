@@ -16,6 +16,13 @@ const PORT = Number(process.env.PORT ?? 3000);
 const RP_NAME = process.env.RP_NAME ?? 'Taller WebAuthn';
 const RP_ID = process.env.RP_ID ?? 'localhost';
 const ORIGIN = process.env.ORIGIN ?? `http://localhost:${PORT}`;
+const BLOCKED_IP = process.env.BLOCKED_IP ?? '203.0.113.10';
+const ACCESS_END_HOUR = Number(process.env.ACCESS_END_HOUR ?? 23);
+const accessClock = new Intl.DateTimeFormat('es-EC', {
+  timeZone: 'America/Guayaquil',
+  hour: '2-digit',
+  hourCycle: 'h23',
+});
 
 const users = new Map();
 const challenges = new Map();
@@ -84,30 +91,37 @@ app.post('/login/options', async (req, res) => {
     allowCredentials: user.credentials.map(({ id, transports }) => ({ id, transports })),
     userVerification: 'required',
   });
-  challenges.set(`login:${username}`, options.challenge);
+  challenges.set(`login:${username}`, {
+    value: options.challenge,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  });
   res.json(options);
 });
 
 app.post('/login/verify', async (req, res) => {
   const username = String(req.body.username ?? '').trim().toLowerCase();
   const user = users.get(username);
-  const expectedChallenge = challenges.get(`login:${username}`);
-  if (!user || !expectedChallenge) return res.status(400).json({ error: 'Inicio de sesión no iniciado' });
+  const key = `login:${username}`;
+  const challenge = challenges.get(key);
+  challenges.delete(key);
+  if (!user || !challenge || Date.now() >= challenge.expiresAt) {
+    return res.status(400).json({ error: 'Desafío inexistente o vencido. Inicia sesión de nuevo.' });
+  }
 
   try {
-    const credential = user.credentials.find(({ id }) => id === req.body.credential.id);
+    const credential = user.credentials.find(({ id }) => id === req.body.credential?.id);
     if (!credential) return res.status(400).json({ error: 'Credencial desconocida' });
     const result = await verifyAuthenticationResponse({
       response: req.body.credential,
-      expectedChallenge,
+      expectedChallenge: challenge.value,
       expectedOrigin: ORIGIN,
       expectedRPID: RP_ID,
       credential,
+      requireUserVerification: true,
     });
     if (!result.verified) return res.status(401).json({ verified: false });
 
     credential.counter = result.authenticationInfo.newCounter;
-    challenges.delete(`login:${username}`);
     const token = crypto.randomUUID();
     sessions.set(token, username);
     res.json({ verified: true, token });
@@ -116,15 +130,29 @@ app.post('/login/verify', async (req, res) => {
   }
 });
 
-app.get('/api/sensitive', (req, res) => {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  const token = req.get('authorization')?.match(/^Bearer\s+(\S+)$/i)?.[1];
   const username = sessions.get(token);
   if (!username) return res.status(401).json({ error: 'Autenticación requerida' });
+
+  const ip = req.ip.replace(/^::ffff:/, '');
+  const now = new Date();
+  const hour = Number(accessClock.format(now));
+  if (ip === BLOCKED_IP) return res.status(403).json({ error: 'IP bloqueada' });
+  if (hour < 6 || hour >= ACCESS_END_HOUR) {
+    return res.status(403).json({ error: 'Acceso fuera del horario permitido' });
+  }
   if (req.get('x-device-status') !== 'trusted') {
     return res.status(403).json({ error: 'Dispositivo no confiable' });
   }
-  if (req.ip === '203.0.113.10') return res.status(403).json({ error: 'IP bloqueada' });
-  res.json({ message: 'Acceso concedido', username, checkedAt: new Date().toISOString() });
+
+  res.locals.access = { username, ip, checkedAt: now.toISOString() };
+  next();
+});
+
+app.get('/api/sensitive', (req, res) => {
+  res.json({ message: 'Acceso concedido', ...res.locals.access });
 });
 
 app.listen(PORT, () => console.log(`Backend disponible en ${ORIGIN}`));

@@ -1,146 +1,186 @@
 <!doctype html>
 <html lang="es">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Acceso WebAuthn</title>
-  <style>
-    * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; font-family: system-ui, sans-serif; background: #f1f5f9; color: #172033; }
-    main { width: min(100%, 440px); padding: 28px; border-radius: 16px; background: white; box-shadow: 0 12px 36px #17203318; }
-    h1 { margin: 0 0 8px; font-size: 1.6rem; }
-    p { color: #566176; line-height: 1.5; }
-    label { display: block; margin: 20px 0 8px; font-weight: 600; }
-    input { width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; font: inherit; }
-    .actions { display: grid; gap: 10px; margin-top: 16px; }
-    button { padding: 12px; border: 0; border-radius: 8px; background: #1749b1; color: white; font: inherit; font-weight: 650; cursor: pointer; }
-    button.secondary { background: #e8eef9; color: #17376f; }
-    button:disabled { opacity: .55; cursor: wait; }
-    #status { min-height: 24px; margin-top: 18px; overflow-wrap: anywhere; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Acceso sin contraseña</h1>
-    <p>Regístrate o inicia sesión usando el autenticador de este dispositivo.</p>
-    <label for="username">Usuario</label>
-    <input id="username" autocomplete="username" placeholder="nombre@ejemplo.com">
-    <div class="actions">
-      <button id="register">Registrar dispositivo</button>
-      <button id="login" class="secondary">Iniciar sesión</button>
-      <button id="sensitive" class="secondary">Consultar recurso protegido</button>
-    </div>
-    <p id="status" role="status" aria-live="polite"></p>
-  </main>
-  <script>
-    const status = document.querySelector('#status');
-    const usernameInput = document.querySelector('#username');
-    let token = '';
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Acceso WebAuthn</title>
+ 
+  </head>
+  <body>
+    <main>
+      <h1>Acceso sin contraseña</h1>
+      <p>
+        Regístrate o inicia sesión usando el autenticador de este dispositivo.
+      </p>
+      <label for="username">Usuario</label>
+      <input
+        id="username"
+        autocomplete="username"
+        placeholder="nombre@ejemplo.com"
+      />
+      <label for="device">Estado simulado del dispositivo</label>
+      <select id="device">
+        <option value="trusted">Confiable</option>
+        <option value="untrusted">No confiable</option>
+      </select>
+      <div class="actions">
+        <button id="register">Registrar dispositivo</button>
+        <button id="login" class="secondary">Iniciar sesión</button>
+        <button id="sensitive" class="secondary">
+          Consultar recurso protegido
+        </button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </main>
+    <script>
+      const status = document.querySelector("#status");
+      const usernameInput = document.querySelector("#username");
+      let token = "";
 
-    const decode = value => {
-      const base64 = value.replace(/-/g, '+').replace(/_/g, '/');
-      const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, '=');
-      return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
-    };
-
-    const encode = value => {
-      const bytes = new Uint8Array(value);
-      let binary = '';
-      bytes.forEach(byte => binary += String.fromCharCode(byte));
-      return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-    };
-
-    const request = async (path, body) => {
-      const response = await fetch(path, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error ?? 'Ocurrió un error');
-      return data;
-    };
-
-    const credentialJSON = credential => {
-      const response = {
-        clientDataJSON: encode(credential.response.clientDataJSON),
+      const decode = (value) => {
+        const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+        const padded = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+        return Uint8Array.from(atob(padded), (character) =>
+          character.charCodeAt(0),
+        );
       };
-      if (credential.response.attestationObject) {
-        response.attestationObject = encode(credential.response.attestationObject);
-        response.transports = credential.response.getTransports?.() ?? [];
-      } else {
-        response.authenticatorData = encode(credential.response.authenticatorData);
-        response.signature = encode(credential.response.signature);
-        if (credential.response.userHandle) response.userHandle = encode(credential.response.userHandle);
-      }
-      return {
-        id: credential.id,
-        rawId: encode(credential.rawId),
-        type: credential.type,
-        response,
-        clientExtensionResults: credential.getClientExtensionResults(),
-        authenticatorAttachment: credential.authenticatorAttachment,
+
+      const encode = (value) => {
+        const bytes = new Uint8Array(value);
+        let binary = "";
+        bytes.forEach((byte) => (binary += String.fromCharCode(byte)));
+        return btoa(binary)
+          .replace(/\+/g, "-")
+          .replace(/\//g, "_")
+          .replace(/=+$/g, "");
       };
-    };
 
-    const setBusy = busy => document.querySelectorAll('button').forEach(button => button.disabled = busy);
-
-    document.querySelector('#register').addEventListener('click', async () => {
-      const username = usernameInput.value.trim();
-      if (!username) return status.textContent = 'Escribe un usuario.';
-      if (!window.PublicKeyCredential) return status.textContent = 'Este navegador no admite WebAuthn.';
-      setBusy(true);
-      try {
-        const options = await request('/register/options', { username });
-        options.challenge = decode(options.challenge);
-        options.user.id = decode(options.user.id);
-        options.excludeCredentials = (options.excludeCredentials ?? []).map(item => ({ ...item, id: decode(item.id) }));
-        const credential = await navigator.credentials.create({ publicKey: options });
-        const result = await request('/register/verify', { username, credential: credentialJSON(credential) });
-        status.textContent = result.verified ? 'Dispositivo registrado correctamente.' : 'No se pudo verificar el registro.';
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        setBusy(false);
-      }
-    });
-
-    document.querySelector('#login').addEventListener('click', async () => {
-      const username = usernameInput.value.trim();
-      if (!username) return status.textContent = 'Escribe un usuario.';
-      if (!window.PublicKeyCredential) return status.textContent = 'Este navegador no admite WebAuthn.';
-      setBusy(true);
-      try {
-        const options = await request('/login/options', { username });
-        options.challenge = decode(options.challenge);
-        options.allowCredentials = (options.allowCredentials ?? []).map(item => ({ ...item, id: decode(item.id) }));
-        const credential = await navigator.credentials.get({ publicKey: options });
-        const result = await request('/login/verify', { username, credential: credentialJSON(credential) });
-        token = result.token;
-        status.textContent = 'Sesión iniciada correctamente.';
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        setBusy(false);
-      }
-    });
-
-    document.querySelector('#sensitive').addEventListener('click', async () => {
-      if (!token) return status.textContent = 'Inicia sesión antes de consultar el recurso.';
-      setBusy(true);
-      try {
-        const response = await fetch('/api/sensitive', {
-          headers: { Authorization: `Bearer ${token}`, 'X-Device-Status': 'trusted' },
+      const request = async (path, body) => {
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
         });
         const data = await response.json();
-        if (!response.ok) throw new Error(data.error ?? 'Acceso denegado');
-        status.textContent = `${data.message}: ${data.username}`;
-      } catch (error) {
-        status.textContent = error.message;
-      } finally {
-        setBusy(false);
-      }
-    });
-  </script>
-</body>
+        if (!response.ok) throw new Error(data.error ?? "Ocurrió un error");
+        return data;
+      };
+
+      const credentialJSON = (credential) => {
+        const response = {
+          clientDataJSON: encode(credential.response.clientDataJSON),
+        };
+        if (credential.response.attestationObject) {
+          response.attestationObject = encode(
+            credential.response.attestationObject,
+          );
+          response.transports = credential.response.getTransports?.() ?? [];
+        } else {
+          response.authenticatorData = encode(
+            credential.response.authenticatorData,
+          );
+          response.signature = encode(credential.response.signature);
+          if (credential.response.userHandle)
+            response.userHandle = encode(credential.response.userHandle);
+        }
+        return {
+          id: credential.id,
+          rawId: encode(credential.rawId),
+          type: credential.type,
+          response,
+          clientExtensionResults: credential.getClientExtensionResults(),
+          authenticatorAttachment: credential.authenticatorAttachment,
+        };
+      };
+
+      const setBusy = (busy) =>
+        document
+          .querySelectorAll("button")
+          .forEach((button) => (button.disabled = busy));
+
+      document
+        .querySelector("#register")
+        .addEventListener("click", async () => {
+          const username = usernameInput.value.trim();
+          if (!username) return (status.textContent = "Escribe un usuario.");
+          if (!window.PublicKeyCredential)
+            return (status.textContent = "Este navegador no admite WebAuthn.");
+          setBusy(true);
+          try {
+            const options = await request("/register/options", { username });
+            options.challenge = decode(options.challenge);
+            options.user.id = decode(options.user.id);
+            options.excludeCredentials = (options.excludeCredentials ?? []).map(
+              (item) => ({ ...item, id: decode(item.id) }),
+            );
+            const credential = await navigator.credentials.create({
+              publicKey: options,
+            });
+            const result = await request("/register/verify", {
+              username,
+              credential: credentialJSON(credential),
+            });
+            status.textContent = result.verified
+              ? "Dispositivo registrado correctamente."
+              : "No se pudo verificar el registro.";
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            setBusy(false);
+          }
+        });
+
+      document.querySelector("#login").addEventListener("click", async () => {
+        const username = usernameInput.value.trim();
+        if (!username) return (status.textContent = "Escribe un usuario.");
+        if (!window.PublicKeyCredential)
+          return (status.textContent = "Este navegador no admite WebAuthn.");
+        setBusy(true);
+        try {
+          const options = await request("/login/options", { username });
+          options.challenge = decode(options.challenge);
+          options.allowCredentials = (options.allowCredentials ?? []).map(
+            (item) => ({ ...item, id: decode(item.id) }),
+          );
+          const credential = await navigator.credentials.get({
+            publicKey: options,
+          });
+          const result = await request("/login/verify", {
+            username,
+            credential: credentialJSON(credential),
+          });
+          token = result.token;
+          status.textContent = "Sesión iniciada correctamente.";
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          setBusy(false);
+        }
+      });
+
+      document
+        .querySelector("#sensitive")
+        .addEventListener("click", async () => {
+          if (!token)
+            return (status.textContent =
+              "Inicia sesión antes de consultar el recurso.");
+          setBusy(true);
+          try {
+            const response = await fetch("/api/sensitive", {
+              headers: {
+                Authorization: `Bearer ${token}`,
+                "X-Device-Status": document.querySelector("#device").value,
+              },
+            });
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error ?? "Acceso denegado");
+            status.textContent = `${data.message}: ${data.username}`;
+          } catch (error) {
+            status.textContent = error.message;
+          } finally {
+            setBusy(false);
+          }
+        });
+    </script>
+  </body>
 </html>
