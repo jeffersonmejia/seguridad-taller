@@ -41,6 +41,9 @@ app.post('/register/options', async (req, res) => {
   if (!username) return res.status(400).json({ error: 'Falta username' });
 
   let user = users.get(username);
+  if (user?.credentials.length) {
+    return res.status(409).json({ error: 'Este usuario ya tiene una credencial registrada' });
+  }
   if (!user) {
     user = { id: crypto.randomUUID(), username, credentials: [] };
     users.set(username, user);
@@ -65,6 +68,9 @@ app.post('/register/verify', async (req, res) => {
   const key = `register:${username}`;
   const challenge = challenges.get(key);
   challenges.delete(key);
+  if (user?.credentials.length) {
+    return res.status(409).json({ error: 'Este usuario ya tiene una credencial registrada' });
+  }
   if (!user || !challenge || Date.now() >= challenge.expiresAt) {
     return res.status(400).json({ error: 'Registro no iniciado o desafío vencido' });
   }
@@ -200,12 +206,17 @@ app.use('/api', (req, res, next) => {
   const ip = req.ip.replace(/^::ffff:/, '');
   const now = new Date();
   const hour = Number(accessClock.format(now));
-  if (ip === BLOCKED_IP) return res.status(403).json({ error: 'IP bloqueada' });
+  const revokeSession = error => {
+    sessions.delete(session.token);
+    reauthChallenges.delete(session.token);
+    return res.status(403).json({ error: `${error}. Debes autenticarte nuevamente mediante FIDO2.` });
+  };
+  if (ip === BLOCKED_IP) return revokeSession('IP bloqueada');
   if (hour < 6 || hour >= ACCESS_END_HOUR) {
-    return res.status(403).json({ error: 'Acceso fuera del horario permitido' });
+    return revokeSession('Acceso fuera del horario permitido');
   }
   if (req.get('x-device-status') !== 'trusted') {
-    return res.status(403).json({ error: 'Dispositivo no confiable' });
+    return revokeSession('Dispositivo no confiable');
   }
 
   res.locals.access = { username: session.username, ip, checkedAt: now.toISOString() };

@@ -130,7 +130,14 @@
             },
           });
           const data = await response.json();
-          if (!response.ok) throw new Error(data.error ?? 'Acceso denegado');
+          if (!response.ok) {
+            if (response.status === 403) {
+              token = '';
+              status.textContent = data.error ?? 'Sesión revocada. Inicia sesión nuevamente con FIDO2.';
+              return;
+            }
+            throw new Error(data.error ?? 'Acceso denegado');
+          }
           status.textContent = `${data.message}: ${data.username}`;
         } catch (error) {
           status.textContent = error.message;
