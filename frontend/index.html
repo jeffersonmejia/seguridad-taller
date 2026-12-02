@@ -29,6 +29,7 @@
       <button id="register">Registrar dispositivo</button>
       <button id="login" class="secondary">Iniciar sesión</button>
       <button id="sensitive" class="secondary">Consultar recurso protegido</button>
+      <button id="revoke" class="secondary">Revocar dispositivo (requiere FIDO2)</button>
     </div>
     <p id="status" role="status" aria-live="polite"></p>
   </main>
@@ -50,10 +51,13 @@
       return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
     };
 
-    const request = async (path, body) => {
+    const request = async (path, body, authToken = '') => {
       const response = await fetch(path, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
         body: JSON.stringify(body),
       });
       const data = await response.json();
@@ -135,6 +139,27 @@
         const data = await response.json();
         if (!response.ok) throw new Error(data.error ?? 'Acceso denegado');
         status.textContent = `${data.message}: ${data.username}`;
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        setBusy(false);
+      }
+    });
+
+    document.querySelector('#revoke').addEventListener('click', async () => {
+      if (!token) return status.textContent = 'Inicia sesión antes de revocar un dispositivo.';
+      if (!window.PublicKeyCredential) return status.textContent = 'Este navegador no admite WebAuthn.';
+      setBusy(true);
+      try {
+        const options = await request('/credentials/revoke/options', {}, token);
+        options.challenge = decode(options.challenge);
+        options.allowCredentials = (options.allowCredentials ?? []).map(item => ({ ...item, id: decode(item.id) }));
+        const credential = await navigator.credentials.get({ publicKey: options });
+        const result = await request('/credentials/revoke/verify', { credential: credentialJSON(credential) }, token);
+        token = '';
+        status.textContent = result.revoked
+          ? 'Dispositivo revocado. La sesión se cerró; inicia sesión con otra credencial registrada.'
+          : 'No se pudo revocar el dispositivo.';
       } catch (error) {
         status.textContent = error.message;
       } finally {

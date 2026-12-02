@@ -20,6 +20,13 @@ const ORIGIN = process.env.ORIGIN ?? `http://localhost:${PORT}`;
 const users = new Map();
 const challenges = new Map();
 const sessions = new Map();
+const reauthChallenges = new Map();
+
+const sessionUser = req => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
+  const username = sessions.get(token);
+  return username ? { token, username, user: users.get(username) } : null;
+};
 
 app.post("/register/options", async (req, res) => {
   const username = String(req.body.username ?? "")
@@ -124,9 +131,48 @@ app.post("/login/verify", async (req, res) => {
   }
 });
 
+app.post("/credentials/revoke/options", async (req, res) => {
+  const session = sessionUser(req);
+  if (!session?.user?.credentials.length) return res.status(401).json({ error: "Inicia sesión con una credencial registrada" });
+  const options = await generateAuthenticationOptions({
+    rpID: RP_ID,
+    allowCredentials: session.user.credentials.map(({ id, transports }) => ({ id, transports })),
+    userVerification: "required",
+  });
+  reauthChallenges.set(session.token, { challenge: options.challenge, username: session.username });
+  res.json(options);
+});
+
+app.post("/credentials/revoke/verify", async (req, res) => {
+  const session = sessionUser(req);
+  const pending = session && reauthChallenges.get(session.token);
+  if (!session || !pending || pending.username !== session.username) {
+    return res.status(401).json({ error: "Solicita una reautenticación antes de revocar" });
+  }
+  const credential = session.user.credentials.find(({ id }) => id === req.body.credential?.id);
+  if (!credential) return res.status(400).json({ error: "Credencial desconocida" });
+  try {
+    const result = await verifyAuthenticationResponse({
+      response: req.body.credential,
+      expectedChallenge: pending.challenge,
+      expectedOrigin: ORIGIN,
+      expectedRPID: RP_ID,
+      credential,
+    });
+    reauthChallenges.delete(session.token);
+    if (!result.verified) return res.status(401).json({ error: "La reautenticación FIDO2 no fue válida" });
+    session.user.credentials = session.user.credentials.filter(({ id }) => id !== credential.id);
+    // Revocar la credencial también cierra las sesiones activas de esa cuenta.
+    for (const [token, username] of sessions) if (username === session.username) sessions.delete(token);
+    res.json({ verified: true, revoked: true });
+  } catch (error) {
+    reauthChallenges.delete(session.token);
+    res.status(400).json({ error: error.message });
+  }
+});
+
 app.get("/api/sensitive", (req, res) => {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, "");
-  const username = sessions.get(token);
+  const { username } = sessionUser(req) ?? {};
   if (!username) return res.status(401).json({ error: "Autenticación requerida" });
   if (req.get("x-device-status") !== "trusted") {
     return res.status(403).json({ error: "Dispositivo no confiable" });
